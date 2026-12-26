@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { defineProvider, defineResourceType, segmentedId, type ProviderComponentApi } from "jive-abstract-connector";
+import { defineResourceProvider, defineResourceType, segmentedId, type ProviderComponentApi } from "jive-abstract-resource-provider";
 
 const serverId = segmentedId({ parts: [{ name: "name", allowed: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})$/ }], ignoresCase: true, reach: "name" });
 
@@ -15,7 +15,7 @@ const hosting = v.union(
  * the connector holds either, and a job gets at most one deploy key for one server, short-lived. A server's id is its
  * organization's name.
  */
-export const backendHost = defineProvider({
+export const backendHost = defineResourceProvider({
   kind: "backend-host",
   resourceTypes: {
     server: defineResourceType({
@@ -55,7 +55,7 @@ const deploymentSpec = v.object({
 });
 
 /** A named deployment binds one job's code and backing storage targets to a provider account. */
-export const backendHostWithDeployments = defineProvider({
+export const backendHostWithDeployments = defineResourceProvider({
   ...backendHost,
   resourceTypes: {
     ...backendHost.resourceTypes,

@@ -1,4 +1,4 @@
-# jive-abstract-resource-provider-backend-host
+# jive-resource-provider-backend-host
 
 The Jive resource provider for backend hosts. It defines what every backend host looks like to Jive: its resource
 types (the servers an organization's code runs on, and the deployments that bind a job's code to them), the fields each
@@ -7,10 +7,10 @@ connector for a real system, such as `jive-connector-convex` or `jive-connector-
 organization's deploys reach every backend host the same way, and the Jive app shows the same names for these
 resources on every backend host connector's page.
 
-This package is a library with no sign-in and no CLI. Signing in, the gate that checks every call, and the
-`jive-connector` CLI that builds a connector belong to
-[jive-abstract-connector](https://github.com/jive-sh/jive-abstract-connector), which defines `defineProvider` and
-`defineConnector`.
+This package extends [`jive-abstract-resource-provider`](https://www.npmjs.com/package/jive-abstract-resource-provider),
+which provides `defineResourceProvider`, `defineResourceType`, `segmentedId`, and the `jive-resource-provider` CLI.
+Signing in, the gate that checks every call, and `defineConnector` belong to
+[`jive-abstract-connector`](https://github.com/jive-sh/jive-abstract-connector).
 
 ## Resource types
 
@@ -36,10 +36,20 @@ A connector lists one of these providers with every other provider its account o
 
 ```ts
 import { defineConnector } from "jive-abstract-connector";
-import { backendHost } from "jive-abstract-resource-provider-backend-host";
+import { backendHost } from "jive-resource-provider-backend-host";
 
 export const connector = defineConnector({ providers: [backendHost], system });
 ```
 
 Its component then exposes `BackendHostComponentApi` (or `BackendHostDeploymentComponentApi` for
 `backendHostWithDeployments`), and the connector's build fails when the component's functions differ from it.
+
+## Developing
+
+```sh
+bun install
+bun run jive:cicd:get-config
+bun run jive:cicd:build
+bun run jive:cicd:audit
+bun run validate
+```
