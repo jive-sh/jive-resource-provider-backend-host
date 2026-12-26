@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, expectTypeOf, test } from "bun:test";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { Result, Schema } from "effect";
+import { Option, Result, Schema } from "effect";
 import {
   extractResourceProviderManifest,
   isSafeId,
@@ -15,41 +15,28 @@ import {
   type BackendHostDeploymentComponentApi,
 } from "./index";
 
-type AssertEqual<Actual, Expected> =
-  (<T>() => T extends Actual ? 1 : 2) extends (<T>() => T extends Expected ? 1 : 2) ? true : false;
-
-const assertType = <Check extends true>(_proof?: Check): void => {};
+const acme = { id: "acme-prod", reach: "acme-prod", parts: { name: "Acme-Prod" } };
+const api = { id: "api-prod", reach: "api-prod", parts: { name: "api-prod" } };
 
 describe("backend-host resource types and ids", () => {
   test("server id parses case-insensitively and rejects unsafe input", () => {
     const { server } = backendHost.resourceTypes;
-    const parsed = server.id.parse("Acme-Prod");
-    expect(parsed).not.toBeNull();
-    expect(parsed!.id).toBe("acme-prod");
-    expect(parsed!.reach).toBe("acme-prod");
-    expect(parsed!.parts).toEqual({ name: "Acme-Prod" });
-    expect(isSafeId(parsed!)).toBe(true);
-    expect(server.id.parse("-bad")).toBeNull();
-    expect(server.id.parse("a/b")).toBeNull();
-    expect(server.id.parse("*")).toBeNull();
+    expect(server.id.parseId("Acme-Prod")).toEqual(Option.some(acme));
+    expect(isSafeId(acme)).toBe(true);
+    for (const text of ["-bad", "a/b", "*"]) expect(server.id.parseId(text)).toEqual(Option.none());
 
     const spec = { name: "Acme-Prod", hosting: { kind: "managed" as const, region: "us-east-1" } };
-    const createdIn = server.createdIn.read(spec);
-    expect(createdIn).toEqual(parsed);
-    expect(server.createdIn.write(spec, createdIn!)).toEqual(spec);
-    expect(server.listedIn.read({})).toBe("everything");
-    expect(server.idAfter(parsed!, {})).toBe("unchanged");
+    expect(server.createdIn.readId(spec)).toEqual(Option.some(acme));
+    expect(server.createdIn.write(spec, acme)).toEqual(spec);
+    expect(server.listedIn).toBe("everything");
+    expect(server.idAfterChanges(acme, {})).toBe("unchanged");
   });
 
   test("deployment id parses lowercase slugs and preserves deployment spec", () => {
     const { deployment } = backendHostWithDeployments.resourceTypes;
-    const parsed = deployment.id.parse("api-prod");
-    expect(parsed).not.toBeNull();
-    expect(parsed!.id).toBe("api-prod");
-    expect(parsed!.reach).toBe("api-prod");
-    expect(isSafeId(parsed!)).toBe(true);
-    expect(deployment.id.parse("API-Prod")).toBeNull();
-    expect(deployment.id.parse("a/b")).toBeNull();
+    expect(deployment.id.parseId("api-prod")).toEqual(Option.some(api));
+    expect(isSafeId(api)).toBe(true);
+    for (const text of ["API-Prod", "a/b"]) expect(deployment.id.parseId(text)).toEqual(Option.none());
 
     const spec = {
       name: "api-prod",
@@ -57,62 +44,36 @@ describe("backend-host resource types and ids", () => {
       compute: { type: "worker", immutableId: "w-1" },
       storage: [{ type: "db", immutableId: "d-1" }],
     };
-    const createdIn = deployment.createdIn.read(spec);
-    expect(createdIn).toEqual(parsed);
-    expect(deployment.createdIn.write(spec, createdIn!)).toEqual(spec);
-    expect(deployment.listedIn.read({})).toBe("everything");
-    expect(deployment.idAfter(parsed!, {})).toBe("unchanged");
+    expect(deployment.createdIn.readId(spec)).toEqual(Option.some(api));
+    expect(deployment.createdIn.write(spec, api)).toEqual(spec);
+    expect(deployment.listedIn).toBe("everything");
+    expect(deployment.idAfterChanges(api, {})).toBe("unchanged");
   });
 });
 
 describe("jive-abstract-resource-provider contract validation", () => {
-  test("validateResourceProvider succeeds on backendHost and backendHostWithDeployments individually", () => {
-    const validatedBase = validateResourceProvider({
-      provider: backendHost,
-      exportName: "backendHost",
-      packageName: "jive-resource-provider-backend-host",
-    });
-    expect(Result.isSuccess(validatedBase)).toBe(true);
-    if (Result.isSuccess(validatedBase)) {
-      expect(validatedBase.success.kind).toBe("backend-host");
-      expect(validatedBase.success.resourceTypes.map((rt) => rt.name)).toEqual(["server"]);
-      expect(() =>
-        Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(validatedBase.success),
-      ).not.toThrow();
-    }
+  const source = { packageName: "jive-resource-provider-backend-host", maybeConfiguredKind: Option.none() };
 
-    const validatedWithDeployments = validateResourceProvider({
-      provider: backendHostWithDeployments,
-      exportName: "backendHostWithDeployments",
-      packageName: "jive-resource-provider-backend-host",
-    });
-    expect(Result.isSuccess(validatedWithDeployments)).toBe(true);
-    if (Result.isSuccess(validatedWithDeployments)) {
-      expect(validatedWithDeployments.success.kind).toBe("backend-host");
-      expect(validatedWithDeployments.success.resourceTypes.map((rt) => rt.name)).toEqual(["server", "deployment"]);
-      expect(() =>
-        Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(
-          validatedWithDeployments.success,
-        ),
-      ).not.toThrow();
-    }
+  test.each([
+    { exportName: "backendHost", provider: backendHost, types: ["server"] },
+    { exportName: "backendHostWithDeployments", provider: backendHostWithDeployments, types: ["server", "deployment"] },
+  ])("validateResourceProvider succeeds on $exportName by itself", ({ exportName, provider, types }) => {
+    const manifest = Result.getOrThrow(validateResourceProvider({ ...source, provider, exportName }));
+    expect(manifest.kind).toBe("backend-host");
+    expect(manifest.resourceTypes.map(({ name }) => name)).toEqual([...types]);
+
+    const published = Schema.encodeSync(ResourceProviderManifestSchema)(manifest);
+    expect(Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(published)).toEqual(manifest);
   });
 
   test("extractResourceProviderManifest discovers the package entry provider", () => {
-    const extracted = extractResourceProviderManifest({
-      packageName: "jive-resource-provider-backend-host",
-      entry: providerModule,
-    });
-    expect(Result.isSuccess(extracted)).toBe(true);
-    if (Result.isFailure(extracted)) return;
-
-    expect(extracted.success.kind).toBe("backend-host");
-    expect(extracted.success.exportName).toBe("backendHostWithDeployments");
-    expect(extracted.success.resourceTypes.map((rt) => rt.name)).toEqual(["server", "deployment"]);
-    expect(extracted.success.resourceTypes.map((rt) => rt.module)).toEqual(["servers", "deployments"]);
-    expect(() =>
-      Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(extracted.success),
-    ).not.toThrow();
+    const manifest = Result.getOrThrow(extractResourceProviderManifest({ ...source, entry: providerModule }));
+    expect(manifest.kind).toBe("backend-host");
+    expect(manifest.exportName).toBe("backendHostWithDeployments");
+    expect(manifest.resourceTypes.map(({ name, module }) => ({ name, module }))).toEqual([
+      { name: "server", module: "servers" },
+      { name: "deployment", module: "deployments" },
+    ]);
   });
 });
 
@@ -120,16 +81,49 @@ describe("BackendHostComponentApi and BackendHostDeploymentComponentApi", () => 
   test("type-checks component modules and shapes", () => {
     type BaseApi = BackendHostComponentApi;
     type DeploymentApi = BackendHostDeploymentComponentApi;
+    type FoundServer = Extract<FunctionReturnType<BaseApi["servers"]["get"]>, { status: "found" }>["resource"];
 
-    assertType<AssertEqual<keyof BaseApi, "connection" | "servers">>();
-    assertType<AssertEqual<keyof DeploymentApi, "connection" | "servers" | "deployments">>();
-    assertType<AssertEqual<FunctionArgs<BaseApi["servers"]["create"]>["spec"]["name"], string>>();
-    assertType<AssertEqual<FunctionArgs<DeploymentApi["deployments"]["create"]>["spec"]["accountId"], string>>();
-    assertType<
-      AssertEqual<
-        Extract<FunctionReturnType<BaseApi["servers"]["get"]>, { status: "found" }>["resource"]["hosting"],
-        "managed" | "selfHosted"
-      >
-    >();
+    expectTypeOf<keyof BaseApi>().toEqualTypeOf<"connection" | "servers">();
+    expectTypeOf<keyof DeploymentApi>().toEqualTypeOf<"connection" | "servers" | "deployments">();
+    expectTypeOf<FunctionArgs<BaseApi["servers"]["create"]>["spec"]["name"]>().toEqualTypeOf<string>();
+    expectTypeOf<FunctionArgs<DeploymentApi["deployments"]["create"]>["spec"]["accountId"]>().toEqualTypeOf<string>();
+    expectTypeOf<FoundServer["hosting"]>().toEqualTypeOf<"managed" | "selfHosted">();
+  });
+});
+
+describe("what a grant on a server or a deployment is checked against", () => {
+  const { server, deployment } = backendHostWithDeployments.resourceTypes;
+  const managed = { hosting: { kind: "managed" as const, region: "us-east-1" } };
+  const bound = { accountId: "acct-1", compute: { type: "worker", immutableId: "w-1" }, storage: [] };
+
+  test("the parts of an id give the same id back", () => {
+    expect(server.id.fromParts(acme.parts)).toEqual(Option.some(acme));
+    expect(deployment.id.fromParts(api.parts)).toEqual(Option.some(api));
+  });
+
+  test("a name no server or deployment can have is refused, in an id and in a spec", () => {
+    for (const name of ["", "*", "..", "-bad", "a/b", "a_b", "a.b", "a b", "a".repeat(64)]) {
+      expect(server.id.parseId(name)).toEqual(Option.none());
+      expect(server.createdIn.readId({ name, ...managed })).toEqual(Option.none());
+      expect(deployment.id.parseId(name)).toEqual(Option.none());
+      expect(deployment.createdIn.readId({ name, ...bound })).toEqual(Option.none());
+    }
+    expect(deployment.createdIn.readId({ name: "API-Prod", ...bound })).toEqual(Option.none());
+  });
+
+  test("each is created under the name that was checked", () => {
+    expect(server.createdIn.id).toBe(server.id);
+    expect(server.createdIn.write({ name: "other", ...managed }, acme)).toEqual({ name: "Acme-Prod", ...managed });
+    expect(deployment.createdIn.id).toBe(deployment.id);
+    expect(deployment.createdIn.write({ name: "other", ...bound }, api)).toEqual({ name: "api-prod", ...bound });
+  });
+
+  test("a deploy job's permission reads one, and administers none", () => {
+    const requires = { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" } as const;
+    for (const { permissions, requires: needed, operations } of [backendHost.resourceTypes.server, server, deployment]) {
+      expect(permissions).toEqual(["deploy", "administer"]);
+      expect(needed).toEqual(requires);
+      expect(operations).toEqual({});
+    }
   });
 });

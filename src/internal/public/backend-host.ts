@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { defineResourceProvider, defineResourceType, segmentedId, type ProviderComponentApi } from "jive-abstract-resource-provider";
+import { defineResourceProvider, defineResourceType, segmentedId, type ComponentName, type ProviderComponentApi } from "jive-abstract-resource-provider";
 
 const serverId = segmentedId({ parts: [{ name: "name", allowed: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})$/ }], ignoresCase: true, reach: "name" });
 
@@ -27,9 +27,9 @@ export const backendHost = defineResourceProvider({
       changes: v.object({}),
       parent: v.object({}),
       id: serverId,
-      createdIn: { id: serverId, read: ({ name }) => serverId.ofParts({ name }), write: (spec, { parts }) => ({ ...spec, name: parts["name"]! }) },
-      listedIn: { id: null, read: () => "everything", write: (parent) => parent },
-      idAfter: () => "unchanged",
+      createdIn: { id: serverId, readId: ({ name }) => serverId.fromParts({ name }), write: (spec, { parts }) => ({ ...spec, name: parts.name }) },
+      listedIn: "everything",
+      idAfterChanges: () => "unchanged",
       permissions: ["deploy", "administer"],
       requires: { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" },
       operations: {},
@@ -38,7 +38,7 @@ export const backendHost = defineResourceProvider({
 });
 
 /** The functions a backend host connector exposes, as the build checks them. */
-export type BackendHostComponentApi<Name extends string | undefined = string | undefined> = ProviderComponentApi<typeof backendHost, Name>;
+export type BackendHostComponentApi<Name extends ComponentName = ComponentName> = ProviderComponentApi<typeof backendHost, Name>;
 
 const deploymentId = segmentedId({
   parts: [{ name: "name", allowed: /^[a-z0-9](?:[a-z0-9-]{0,62})$/ }],
@@ -70,11 +70,11 @@ export const backendHostWithDeployments = defineResourceProvider({
       id: deploymentId,
       createdIn: {
         id: deploymentId,
-        read: ({ name }) => deploymentId.ofParts({ name }),
-        write: (spec, { parts }) => ({ ...spec, name: parts["name"]! }),
+        readId: ({ name }) => deploymentId.fromParts({ name }),
+        write: (spec, { parts }) => ({ ...spec, name: parts.name }),
       },
-      listedIn: { id: null, read: () => "everything", write: (parent) => parent },
-      idAfter: () => "unchanged",
+      listedIn: "everything",
+      idAfterChanges: () => "unchanged",
       permissions: ["deploy", "administer"],
       requires: { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" },
       operations: {},
@@ -82,5 +82,5 @@ export const backendHostWithDeployments = defineResourceProvider({
   },
 });
 
-export type BackendHostDeploymentComponentApi<Name extends string | undefined = string | undefined> =
+export type BackendHostDeploymentComponentApi<Name extends ComponentName = ComponentName> =
   ProviderComponentApi<typeof backendHostWithDeployments, Name>;
