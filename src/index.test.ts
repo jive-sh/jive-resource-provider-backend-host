@@ -1,19 +1,9 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { Option, Result, Schema } from "effect";
-import {
-  extractResourceProviderManifest,
-  isSafeId,
-  ResourceProviderManifestSchema,
-  validateResourceProvider,
-} from "jive-abstract-resource-provider";
+import { extractResourceProviderManifest, isSafeId, ResourceProviderManifestSchema, validateResourceProvider } from "jive-abstract-resource-provider";
 import * as providerModule from "./index";
-import {
-  backendHost,
-  backendHostWithDeployments,
-  type BackendHostComponentApi,
-  type BackendHostDeploymentComponentApi,
-} from "./index";
+import { backendHost, backendHostWithDeployments, type BackendHostComponentApi, type BackendHostDeploymentComponentApi } from "./index";
 
 const acme = { id: "acme-prod", reach: "acme-prod", parts: { name: "Acme-Prod" } };
 const api = { id: "api-prod", reach: "api-prod", parts: { name: "api-prod" } };

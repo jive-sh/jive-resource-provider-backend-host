@@ -4,10 +4,7 @@ import { defineResourceProvider, defineResourceType, segmentedId, type Component
 const serverId = segmentedId({ parts: [{ name: "name", allowed: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})$/ }], ignoresCase: true, reach: "name" });
 
 /** Hosted by the provider in a region it chooses, or run by its person at an address they give. */
-const hosting = v.union(
-  v.object({ kind: v.literal("managed"), region: v.string() }),
-  v.object({ kind: v.literal("selfHosted"), url: v.string() }),
-);
+const hosting = v.union(v.object({ kind: v.literal("managed"), region: v.string() }), v.object({ kind: v.literal("selfHosted"), url: v.string() }));
 
 /**
  * A backend host: the servers an organization's code runs on. A managed server is the provider's, in the provider's own
@@ -82,5 +79,4 @@ export const backendHostWithDeployments = defineResourceProvider({
   },
 });
 
-export type BackendHostDeploymentComponentApi<Name extends ComponentName = ComponentName> =
-  ProviderComponentApi<typeof backendHostWithDeployments, Name>;
+export type BackendHostDeploymentComponentApi<Name extends ComponentName = ComponentName> = ProviderComponentApi<typeof backendHostWithDeployments, Name>;
