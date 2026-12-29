@@ -48,7 +48,7 @@ Its component then exposes `BackendHostComponentApi` (or `BackendHostDeploymentC
 
 ```sh
 bun install
-bun run jive:cicd:get-config
+bun run jive:cicd:build:plan
 bun run jive:cicd:build
 bun run jive:cicd:audit
 bun run validate
