@@ -28,6 +28,10 @@ export const backendHost = defineResourceProvider({
       listedIn: "everything",
       idAfterChanges: () => "unchanged",
       permissions: ["deploy", "administer"],
+      permissionCapabilities: {
+        deploy: ["Read server details", "Obtain short-lived deploy credentials for a server"],
+        administer: ["Create managed or self-hosted servers", "List servers on the host", "Update and remove servers"],
+      },
       requires: { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" },
       operations: {},
     }),
@@ -73,6 +77,10 @@ export const backendHostWithDeployments = defineResourceProvider({
       listedIn: "everything",
       idAfterChanges: () => "unchanged",
       permissions: ["deploy", "administer"],
+      permissionCapabilities: {
+        deploy: ["Read deployment details", "Obtain short-lived deploy credentials for a deployment"],
+        administer: ["Create named deployments binding code and storage", "List deployments on the host", "Update and remove deployments"],
+      },
       requires: { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" },
       operations: {},
     }),

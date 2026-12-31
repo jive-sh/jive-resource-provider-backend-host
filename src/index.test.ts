@@ -51,9 +51,11 @@ describe("jive-abstract-resource-provider contract validation", () => {
     const manifest = Result.getOrThrow(validateResourceProvider({ ...source, provider, exportName }));
     expect(manifest.kind).toBe("backend-host");
     expect(manifest.resourceTypes.map(({ name }) => name)).toEqual([...types]);
+    for (const type of manifest.resourceTypes) expect(Option.isSome(type.permissionCapabilities)).toBe(true);
 
     const published = Schema.encodeSync(ResourceProviderManifestSchema)(manifest);
     expect(Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(published)).toEqual(manifest);
+    for (const type of published.resourceTypes) expect(Option.isSome(Option.fromUndefinedOr(type.permissionCapabilities))).toBe(true);
   });
 
   test("extractResourceProviderManifest discovers the package entry provider", () => {
@@ -63,6 +65,17 @@ describe("jive-abstract-resource-provider contract validation", () => {
     expect(manifest.resourceTypes.map(({ name, module }) => ({ name, module }))).toEqual([
       { name: "server", module: "servers" },
       { name: "deployment", module: "deployments" },
+    ]);
+    expect(manifest.resourceTypes.map((type) => ({ name: type.name, permissionCapabilities: type.permissionCapabilities }))).toEqual([
+      { name: "server", permissionCapabilities: Option.some(backendHostWithDeployments.resourceTypes.server.permissionCapabilities) },
+      { name: "deployment", permissionCapabilities: Option.some(backendHostWithDeployments.resourceTypes.deployment.permissionCapabilities) },
+    ]);
+
+    const published = Schema.encodeSync(ResourceProviderManifestSchema)(manifest);
+    expect(Schema.decodeUnknownSync(ResourceProviderManifestSchema, { onExcessProperty: "error" })(published)).toEqual(manifest);
+    expect(published.resourceTypes.map((type) => ({ name: type.name, permissionCapabilities: Option.fromUndefinedOr(type.permissionCapabilities) }))).toEqual([
+      { name: "server", permissionCapabilities: Option.some(backendHostWithDeployments.resourceTypes.server.permissionCapabilities) },
+      { name: "deployment", permissionCapabilities: Option.some(backendHostWithDeployments.resourceTypes.deployment.permissionCapabilities) },
     ]);
   });
 });
@@ -115,5 +128,27 @@ describe("what a grant on a server or a deployment is checked against", () => {
       expect(needed).toEqual(requires);
       expect(operations).toEqual({});
     }
+  });
+
+  test("every resource type declares non-empty permissionCapabilities covering all of its permissions", () => {
+    for (const resourceType of [backendHost.resourceTypes.server, server, deployment]) {
+      const capabilities: Readonly<Record<string, ReadonlyArray<string>>> = resourceType.permissionCapabilities;
+      const entries = Object.entries(capabilities);
+      expect(entries.map(([permission]) => permission)).toEqual([...resourceType.permissions]);
+      for (const [, bullets] of entries) {
+        expect(bullets.length).toBeGreaterThan(0);
+        for (const bullet of bullets) expect(bullet.trim().length).toBeGreaterThan(0);
+      }
+    }
+
+    expect(backendHost.resourceTypes.server.permissionCapabilities).toEqual(server.permissionCapabilities);
+    expect(server.permissionCapabilities).toEqual({
+      deploy: ["Read server details", "Obtain short-lived deploy credentials for a server"],
+      administer: ["Create managed or self-hosted servers", "List servers on the host", "Update and remove servers"],
+    });
+    expect(deployment.permissionCapabilities).toEqual({
+      deploy: ["Read deployment details", "Obtain short-lived deploy credentials for a deployment"],
+      administer: ["Create named deployments binding code and storage", "List deployments on the host", "Update and remove deployments"],
+    });
   });
 });
