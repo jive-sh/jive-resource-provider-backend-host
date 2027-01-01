@@ -17,7 +17,7 @@ Signing in, the gate that checks every call, and `defineConnector` belong to
 | Type | Label | Module | Is | Permissions |
 | --- | --- | --- | --- | --- |
 | `server` | Servers | `servers` | A server an organization's code runs on, managed by the host or self-hosted | `deploy` (get), `administer` (create, list, update, remove) |
-| `deployment` | Deployments | `deployments` | A named deployment binding one job's code and storage to an account on the host | `deploy` (get), `administer` (create, list, update, remove) |
+| `deployment` | Deployments | `deployments` | A named deployment binding one job's code and storage to an account on the host | `read` (`usage`), `deploy` (get), `administer` (create, list, update, remove) |
 
 The package exports two providers of kind `backend-host`. `backendHost` has servers only. `backendHostWithDeployments`
 has servers and deployments, for a host whose code runs as named deployments. A managed server is the host's, in its own
@@ -27,6 +27,18 @@ organization's name.
 
 A workflow declares a named `server` or `deployment` and the permissions it needs. Its organization binds the
 name to an instance on its own backend host connector. A CI job needs its own deploy grant to obtain a credential.
+
+### Deployment usage
+
+`deployments.usage` reads a deployment's compute and database usage over a UTC time window (`since` inclusive to `until`
+exclusive, as ISO-8601 UTC timestamp strings) with optional breakdown flags (`byHour`, `byStatement`, `byPath`). It
+requires only `read` permission on the deployment and never issues deploy credentials.
+
+- `{ status: "found", window, requests, errors, databaseRowsRead, databaseRowsWritten, hourly?, statements?, paths? }`:
+  totals for the window, plus any requested breakdowns (`hourly`, `statements`, `paths`).
+- `{ status: "missing" }`: the deployment does not exist.
+- `{ status: "unavailable", reason }`: the host connection lacks the analytics permission or dataset needed for the query.
+- `{ status: "refused", reason }`: the caller lacks `read` permission or the request was refused.
 
 The definition is in `src/internal/public/backend-host.ts`.
 

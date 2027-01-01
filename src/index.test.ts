@@ -1,7 +1,14 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { Option, Result, Schema } from "effect";
-import { extractResourceProviderManifest, isSafeId, ResourceProviderManifestSchema, validateResourceProvider } from "jive-abstract-resource-provider";
+import { Array as Arr, Option, Result, Schema } from "effect";
+import {
+  extractResourceProviderManifest,
+  isSafeId,
+  operationExecutionOf,
+  ResourceProviderManifestSchema,
+  validateResourceProvider,
+  type OperationDefinition,
+} from "jive-abstract-resource-provider";
 import * as providerModule from "./index";
 import { backendHost, backendHostWithDeployments, type BackendHostComponentApi, type BackendHostDeploymentComponentApi } from "./index";
 
@@ -77,6 +84,107 @@ describe("jive-abstract-resource-provider contract validation", () => {
       { name: "server", permissionCapabilities: Option.some(backendHostWithDeployments.resourceTypes.server.permissionCapabilities) },
       { name: "deployment", permissionCapabilities: Option.some(backendHostWithDeployments.resourceTypes.deployment.permissionCapabilities) },
     ]);
+
+    const deploymentManifest = Option.getOrThrow(Arr.findFirst(manifest.resourceTypes, ({ name }) => name === "deployment"));
+    const usageManifest = Option.getOrThrow(Arr.findFirst(deploymentManifest.operations, ({ name }) => name === "usage"));
+    expect(usageManifest).toEqual({
+      name: "usage",
+      requires: "read",
+      authorizeAt: Option.none(),
+      execution: Option.none(),
+      watchable: Option.none(),
+      idArguments: [],
+      args: {
+        since: { fieldType: { type: "string" }, optional: false },
+        until: { fieldType: { type: "string" }, optional: false },
+        byHour: { fieldType: { type: "boolean" }, optional: true },
+        byStatement: { fieldType: { type: "boolean" }, optional: true },
+        byPath: { fieldType: { type: "boolean" }, optional: true },
+      },
+      returns: {
+        type: "union",
+        value: [
+          {
+            type: "object",
+            value: {
+              status: { fieldType: { type: "literal", value: "found" }, optional: false },
+              window: {
+                fieldType: {
+                  type: "object",
+                  value: {
+                    since: { fieldType: { type: "string" }, optional: false },
+                    until: { fieldType: { type: "string" }, optional: false },
+                  },
+                },
+                optional: false,
+              },
+              requests: { fieldType: { type: "number" }, optional: false },
+              errors: { fieldType: { type: "number" }, optional: false },
+              databaseRowsRead: { fieldType: { type: "number" }, optional: false },
+              databaseRowsWritten: { fieldType: { type: "number" }, optional: false },
+              hourly: {
+                fieldType: {
+                  type: "array",
+                  value: {
+                    type: "object",
+                    value: {
+                      hour: { fieldType: { type: "string" }, optional: false },
+                      requests: { fieldType: { type: "number" }, optional: false },
+                      errors: { fieldType: { type: "number" }, optional: false },
+                      databaseRowsRead: { fieldType: { type: "number" }, optional: false },
+                      databaseRowsWritten: { fieldType: { type: "number" }, optional: false },
+                    },
+                  },
+                },
+                optional: true,
+              },
+              statements: {
+                fieldType: {
+                  type: "array",
+                  value: {
+                    type: "object",
+                    value: {
+                      statement: { fieldType: { type: "string" }, optional: false },
+                      count: { fieldType: { type: "number" }, optional: false },
+                      rowsRead: { fieldType: { type: "number" }, optional: false },
+                      rowsWritten: { fieldType: { type: "number" }, optional: false },
+                    },
+                  },
+                },
+                optional: true,
+              },
+              paths: {
+                fieldType: {
+                  type: "array",
+                  value: {
+                    type: "object",
+                    value: {
+                      path: { fieldType: { type: "string" }, optional: false },
+                      requests: { fieldType: { type: "number" }, optional: false },
+                      errors: { fieldType: { type: "number" }, optional: false },
+                    },
+                  },
+                },
+                optional: true,
+              },
+            },
+          },
+          {
+            type: "object",
+            value: {
+              status: { fieldType: { type: "literal", value: "missing" }, optional: false },
+            },
+          },
+          {
+            type: "object",
+            value: {
+              status: { fieldType: { type: "literal", value: "unavailable" }, optional: false },
+              reason: { fieldType: { type: "string" }, optional: false },
+            },
+          },
+        ],
+      },
+    });
   });
 });
 
@@ -85,12 +193,66 @@ describe("BackendHostComponentApi and BackendHostDeploymentComponentApi", () => 
     type BaseApi = BackendHostComponentApi;
     type DeploymentApi = BackendHostDeploymentComponentApi;
     type FoundServer = Extract<FunctionReturnType<BaseApi["servers"]["get"]>, { status: "found" }>["resource"];
+    type UsageArgs = FunctionArgs<DeploymentApi["deployments"]["usage"]>;
+    type UsageWindowArgs = Pick<UsageArgs, "since" | "until">;
+    type UsageBreakdownArgs = Pick<UsageArgs, "byHour" | "byStatement" | "byPath">;
+    type UsageResult = FunctionReturnType<DeploymentApi["deployments"]["usage"]>;
+    type FoundUsage = Extract<UsageResult, { status: "found" }>;
+    type UsageHourlyBucket = { hour: string; requests: number; errors: number; databaseRowsRead: number; databaseRowsWritten: number };
+    type UsageStatement = { statement: string; count: number; rowsRead: number; rowsWritten: number };
+    type UsagePath = { path: string; requests: number; errors: number };
+    type FoundUsageKey = "status" | "window" | "requests" | "errors" | "databaseRowsRead" | "databaseRowsWritten" | "hourly" | "statements" | "paths";
+    type FoundUsageTotals = Pick<FoundUsage, "status" | "window" | "requests" | "errors" | "databaseRowsRead" | "databaseRowsWritten">;
+    type ExpectedFoundUsageTotals = {
+      status: "found";
+      window: { since: string; until: string };
+      requests: number;
+      errors: number;
+      databaseRowsRead: number;
+      databaseRowsWritten: number;
+    };
+    type FoundUsageBreakdowns = Pick<FoundUsage, "hourly" | "statements" | "paths">;
+    type ExpectedFoundUsageBreakdowns = { hourly: Array<UsageHourlyBucket>; statements: Array<UsageStatement>; paths: Array<UsagePath> };
+    type NonFoundUsage = { status: "missing" } | { status: "unavailable"; reason: string } | { status: "refused"; reason: string };
 
     expectTypeOf<keyof BaseApi>().toEqualTypeOf<"connection" | "servers">();
     expectTypeOf<keyof DeploymentApi>().toEqualTypeOf<"connection" | "servers" | "deployments">();
+    expectTypeOf<keyof DeploymentApi["deployments"]>().toEqualTypeOf<"create" | "get" | "list" | "update" | "remove" | "usage">();
     expectTypeOf<FunctionArgs<BaseApi["servers"]["create"]>["spec"]["name"]>().toEqualTypeOf<string>();
     expectTypeOf<FunctionArgs<DeploymentApi["deployments"]["create"]>["spec"]["accountId"]>().toEqualTypeOf<string>();
     expectTypeOf<FoundServer["hosting"]>().toEqualTypeOf<"managed" | "selfHosted">();
+    expectTypeOf<keyof UsageArgs>().toEqualTypeOf<"connection" | "caller" | "id" | "since" | "until" | "byHour" | "byStatement" | "byPath">();
+    expectTypeOf<UsageWindowArgs>().toEqualTypeOf<{ since: string; until: string }>();
+    expectTypeOf<Record<never, never>>().toExtend<UsageBreakdownArgs>();
+    expectTypeOf<Required<UsageBreakdownArgs>>().toEqualTypeOf<{ byHour: boolean; byStatement: boolean; byPath: boolean }>();
+    expectTypeOf<keyof FoundUsage>().toEqualTypeOf<FoundUsageKey>();
+    expectTypeOf<FoundUsageTotals>().toEqualTypeOf<ExpectedFoundUsageTotals>();
+    expectTypeOf<Record<never, never>>().toExtend<FoundUsageBreakdowns>();
+    expectTypeOf<Required<FoundUsageBreakdowns>>().toEqualTypeOf<ExpectedFoundUsageBreakdowns>();
+    expectTypeOf<Exclude<UsageResult, { status: "found" }>>().toEqualTypeOf<NonFoundUsage>();
+
+    const minimalFound: FoundUsage = {
+      status: "found",
+      window: { since: "2026-12-30T00:00:00.000Z", until: "2026-12-31T00:00:00.000Z" },
+      requests: 1200,
+      errors: 3,
+      databaseRowsRead: 657500,
+      databaseRowsWritten: 1420,
+    };
+    const detailedFound: FoundUsage = {
+      ...minimalFound,
+      hourly: [{ hour: "2026-12-30T00:00:00.000Z", requests: 50, errors: 0, databaseRowsRead: 27400, databaseRowsWritten: 60 }],
+      statements: [{ statement: "SELECT * FROM session_first_reports", count: 285, rowsRead: 519425, rowsWritten: 0 }],
+      paths: [{ path: "/v1/sync", requests: 1128, errors: 2 }],
+    };
+    const results: ReadonlyArray<UsageResult> = [
+      minimalFound,
+      detailedFound,
+      { status: "missing" },
+      { status: "unavailable", reason: "connection lacks analytics permission" },
+      { status: "refused", reason: "caller lacks read permission on deployment" },
+    ];
+    expect(results.map(({ status }) => status)).toEqual(["found", "found", "missing", "unavailable", "refused"]);
   });
 });
 
@@ -122,12 +284,87 @@ describe("what a grant on a server or a deployment is checked against", () => {
   });
 
   test("a deploy job's permission reads one, and administers none", () => {
-    const requires = { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" } as const;
-    for (const { permissions, requires: needed, operations } of [backendHost.resourceTypes.server, server, deployment]) {
+    const crudRequires = { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" } as const;
+    for (const { permissions, requires: needed, operations } of [backendHost.resourceTypes.server, server]) {
       expect(permissions).toEqual(["deploy", "administer"]);
-      expect(needed).toEqual(requires);
+      expect(needed).toEqual(crudRequires);
       expect(operations).toEqual({});
     }
+    expect(deployment.permissions).toEqual(["read", "deploy", "administer"]);
+    expect(deployment.requires).toEqual(crudRequires);
+    const deploymentOperations: Readonly<Record<string, OperationDefinition>> = deployment.operations;
+    const operations = Object.entries(deploymentOperations).map(([name, { requires, authorizeOn, idArguments }]) => ({
+      name,
+      requires,
+      authorizeOn,
+      idArguments,
+    }));
+    expect(operations).toEqual([{ name: "usage", requires: "read", authorizeOn: "resource", idArguments: [] }]);
+  });
+
+  test("deployment.operations.usage declares a read-only UTC usage query with optional breakdowns", () => {
+    const { usage } = deployment.operations;
+    expect(usage.requires).toBe("read");
+    expect(usage.authorizeOn).toBe("resource");
+    expect(usage.idArguments).toEqual([]);
+    expect(operationExecutionOf(usage)).toBe("action");
+
+    expect(Object.keys(usage.args)).toEqual(["since", "until", "byHour", "byStatement", "byPath"]);
+    expect(usage.args.since).toMatchObject({ kind: "string", isOptional: "required" });
+    expect(usage.args.until).toMatchObject({ kind: "string", isOptional: "required" });
+    expect(usage.args.byHour).toMatchObject({ kind: "boolean", isOptional: "optional" });
+    expect(usage.args.byStatement).toMatchObject({ kind: "boolean", isOptional: "optional" });
+    expect(usage.args.byPath).toMatchObject({ kind: "boolean", isOptional: "optional" });
+
+    expect(usage.returns.kind).toBe("union");
+    const [found, missingBranch, unavailableBranch] = usage.returns.members;
+    expect(Object.keys(found.fields)).toEqual([
+      "status",
+      "window",
+      "requests",
+      "errors",
+      "databaseRowsRead",
+      "databaseRowsWritten",
+      "hourly",
+      "statements",
+      "paths",
+    ]);
+    expect(found.fields.status).toMatchObject({ kind: "literal", value: "found", isOptional: "required" });
+    expect(found.fields.window).toMatchObject({ kind: "object", isOptional: "required" });
+    expect(Object.keys(found.fields.window.fields)).toEqual(["since", "until"]);
+    expect(found.fields.window.fields.since).toMatchObject({ kind: "string", isOptional: "required" });
+    expect(found.fields.window.fields.until).toMatchObject({ kind: "string", isOptional: "required" });
+    for (const field of ["requests", "errors", "databaseRowsRead", "databaseRowsWritten"] as const) {
+      expect(found.fields[field]).toMatchObject({ kind: "float64", isOptional: "required" });
+    }
+
+    expect(found.fields.hourly).toMatchObject({ kind: "array", isOptional: "optional" });
+    expect(Object.keys(found.fields.hourly.element.fields)).toEqual(["hour", "requests", "errors", "databaseRowsRead", "databaseRowsWritten"]);
+    expect(found.fields.hourly.element.fields.hour).toMatchObject({ kind: "string", isOptional: "required" });
+    for (const field of ["requests", "errors", "databaseRowsRead", "databaseRowsWritten"] as const) {
+      expect(found.fields.hourly.element.fields[field]).toMatchObject({ kind: "float64", isOptional: "required" });
+    }
+
+    expect(found.fields.statements).toMatchObject({ kind: "array", isOptional: "optional" });
+    expect(Object.keys(found.fields.statements.element.fields)).toEqual(["statement", "count", "rowsRead", "rowsWritten"]);
+    expect(found.fields.statements.element.fields.statement).toMatchObject({ kind: "string", isOptional: "required" });
+    for (const field of ["count", "rowsRead", "rowsWritten"] as const) {
+      expect(found.fields.statements.element.fields[field]).toMatchObject({ kind: "float64", isOptional: "required" });
+    }
+
+    expect(found.fields.paths).toMatchObject({ kind: "array", isOptional: "optional" });
+    expect(Object.keys(found.fields.paths.element.fields)).toEqual(["path", "requests", "errors"]);
+    expect(found.fields.paths.element.fields.path).toMatchObject({ kind: "string", isOptional: "required" });
+    for (const field of ["requests", "errors"] as const) {
+      expect(found.fields.paths.element.fields[field]).toMatchObject({ kind: "float64", isOptional: "required" });
+    }
+
+    expect(Object.keys(missingBranch.fields)).toEqual(["status"]);
+    expect(missingBranch.fields.status).toMatchObject({ kind: "literal", value: "missing", isOptional: "required" });
+
+    expect(Object.keys(unavailableBranch.fields)).toEqual(["status", "reason"]);
+    expect(unavailableBranch.fields.status).toMatchObject({ kind: "literal", value: "unavailable", isOptional: "required" });
+    expect(unavailableBranch.fields.reason).toMatchObject({ kind: "string", isOptional: "required" });
   });
 
   test("every resource type declares non-empty permissionCapabilities covering all of its permissions", () => {
@@ -147,6 +384,7 @@ describe("what a grant on a server or a deployment is checked against", () => {
       administer: ["Create managed or self-hosted servers", "List servers on the host", "Update and remove servers"],
     });
     expect(deployment.permissionCapabilities).toEqual({
+      read: ["Read deployment usage metrics for a UTC time window"],
       deploy: ["Read deployment details", "Obtain short-lived deploy credentials for a deployment"],
       administer: ["Create named deployments binding code and storage", "List deployments on the host", "Update and remove deployments"],
     });

@@ -1,5 +1,14 @@
 import { v } from "convex/values";
-import { defineResourceProvider, defineResourceType, segmentedId, type ComponentName, type ProviderComponentApi } from "jive-abstract-resource-provider";
+import {
+  defineResourceProvider,
+  defineResourceType,
+  missing,
+  OPERATION_DEFAULTS,
+  segmentedId,
+  unavailable,
+  type ComponentName,
+  type ProviderComponentApi,
+} from "jive-abstract-resource-provider";
 
 const serverId = segmentedId({ parts: [{ name: "name", allowed: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})$/ }], ignoresCase: true, reach: "name" });
 
@@ -55,6 +64,26 @@ const deploymentSpec = v.object({
   storage: v.array(target),
 });
 
+const usageWindow = v.object({ since: v.string(), until: v.string() });
+const usageHourlyBucket = v.object({
+  hour: v.string(),
+  requests: v.number(),
+  errors: v.number(),
+  databaseRowsRead: v.number(),
+  databaseRowsWritten: v.number(),
+});
+const usageStatement = v.object({
+  statement: v.string(),
+  count: v.number(),
+  rowsRead: v.number(),
+  rowsWritten: v.number(),
+});
+const usagePath = v.object({
+  path: v.string(),
+  requests: v.number(),
+  errors: v.number(),
+});
+
 /** A named deployment binds one job's code and backing storage targets to a provider account. */
 export const backendHostWithDeployments = defineResourceProvider({
   ...backendHost,
@@ -76,13 +105,48 @@ export const backendHostWithDeployments = defineResourceProvider({
       },
       listedIn: "everything",
       idAfterChanges: () => "unchanged",
-      permissions: ["deploy", "administer"],
+      permissions: ["read", "deploy", "administer"],
       permissionCapabilities: {
+        read: ["Read deployment usage metrics for a UTC time window"],
         deploy: ["Read deployment details", "Obtain short-lived deploy credentials for a deployment"],
         administer: ["Create named deployments binding code and storage", "List deployments on the host", "Update and remove deployments"],
       },
       requires: { create: "administer", get: "deploy", list: "administer", update: "administer", remove: "administer" },
-      operations: {},
+      operations: {
+        /**
+         * Reads a deployment's compute and database usage over a UTC time window (`since` inclusive to `until`
+         * exclusive, as ISO-8601 UTC timestamps). Returns total requests, errors, database rows read, and database
+         * rows written, plus optional breakdowns when requested (`byHour`, `byStatement`, `byPath`). Answers `missing`
+         * when the deployment does not exist and `unavailable` with a `reason` when the host connection lacks the
+         * analytics permission or dataset needed for the query.
+         */
+        usage: {
+          ...OPERATION_DEFAULTS,
+          args: {
+            since: v.string(),
+            until: v.string(),
+            byHour: v.optional(v.boolean()),
+            byStatement: v.optional(v.boolean()),
+            byPath: v.optional(v.boolean()),
+          },
+          returns: v.union(
+            v.object({
+              status: v.literal("found"),
+              window: usageWindow,
+              requests: v.number(),
+              errors: v.number(),
+              databaseRowsRead: v.number(),
+              databaseRowsWritten: v.number(),
+              hourly: v.optional(v.array(usageHourlyBucket)),
+              statements: v.optional(v.array(usageStatement)),
+              paths: v.optional(v.array(usagePath)),
+            }),
+            missing,
+            unavailable,
+          ),
+          requires: "read",
+        },
+      },
     }),
   },
 });
